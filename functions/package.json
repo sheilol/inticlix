@@ -1,0 +1,16 @@
+{
+  "name": "nexora-functions",
+  "private": true,
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "backfill-application-keys": "node scripts/backfillApplicationKeys.js"
+  },
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.3.2"
+  }
+}
