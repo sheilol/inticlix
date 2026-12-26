@@ -11,15 +11,28 @@ service cloud.firestore {
       // Application creation is only allowed through the trusted submitApplication function.
       allow create: if false;
       allow read: if isAdmin()
-        || (request.auth != null && resource.data.userId == request.auth.uid);
-      allow update: if isAdmin()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-        && request.resource.data.status in ['New', 'Contacted', 'Interview', 'Hired', 'Not selected'];
+        || (request.auth != null && (resource.data.userId == request.auth.uid
+          || (request.auth.token.email != null && resource.data.email == request.auth.token.email)));
+      allow update: if (isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'name', 'role', 'experience', 'location', 'availability', 'introduction', 'email', 'permanentAddress', 'nativeAddress', 'education', 'languagesSpoken', 'previousEmployment', 'workVideoPath', 'workVideoName'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) || request.resource.data.status in ['New', 'Contacted', 'Interview', 'Hired', 'Not selected']))
+        || (request.auth != null && (resource.data.userId == request.auth.uid
+          || (request.auth.token.email != null && resource.data.email == request.auth.token.email))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'role', 'experience', 'location', 'availability', 'introduction', 'email', 'permanentAddress', 'nativeAddress', 'education', 'languagesSpoken', 'previousEmployment', 'workVideoPath', 'workVideoName']));
       allow delete: if isAdmin();
+    }
+
+    match /jobs/{jobId} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     // Phone-to-application uniqueness keys are private server-managed records.
     match /applicationKeys/{keyId} {
+      allow read, write: if false;
+    }
+
+    match /emailSignupOtps/{emailHash} {
       allow read, write: if false;
     }
   }

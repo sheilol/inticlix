@@ -16,5 +16,15 @@ service firebase.storage {
       allow delete: if isAdmin() || (request.auth != null && request.auth.uid == workerId);
       allow update: if false;
     }
+
+    match /workVideos/{workerId}/{fileName} {
+      allow create: if request.auth != null
+        && request.auth.uid == workerId
+        && request.resource.size <= 100 * 1024 * 1024
+        && request.resource.contentType.matches('video/mp4|video/webm|video/quicktime');
+      allow read: if isAdmin() || (request.auth != null && request.auth.uid == workerId);
+      allow delete: if isAdmin() || (request.auth != null && request.auth.uid == workerId);
+      allow update: if false;
+    }
   }
 }

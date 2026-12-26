@@ -1,5 +1,4 @@
-﻿import { useState } from 'react'
-import { useEffect } from 'react'
+﻿import { useState, useEffect } from 'react'
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
 import './App.css'
 import Header from './components/Header'
@@ -11,6 +10,8 @@ import ApplicationPage from './pages/ApplicationPage'
 import DashboardPage from './pages/DashboardPage'
 import AdminPage from './pages/AdminPage'
 import { t } from './lib/i18n'
+import { collection, onSnapshot } from 'firebase/firestore'
+import { db } from './lib/firebase'
 
 const defaultJobs = [
   { id: 'electrician', titleEn: 'Electrician', titleHi: 'इलेक्ट्रीशियन', dept: 'Electrical', deptHi: 'बिजली का काम', location: 'Bengaluru', locationHi: 'बेंगलुरु', type: 'Full-time', accent: 'orange', pay: '₹18,000–₹28,000 / month' },
@@ -20,11 +21,21 @@ const defaultJobs = [
 
 export default function App() {
   const [lang, setLang] = useState(sessionStorage.getItem('nexora-lang') || '')
-  const [jobs] = useState(defaultJobs)
+  const [jobs, setJobs] = useState(defaultJobs)
 
   useEffect(() => {
-    document.documentElement.lang = lang === 'hi' ? 'hi' : 'en'
-    document.title = lang === 'hi' ? t(lang, 'siteTitle') : 'Nexora Careers'
+    if (!db) return undefined
+    return onSnapshot(collection(db, 'jobs'), (snapshot) => {
+      const savedJobs = new Map(snapshot.docs.map((item) => [item.id, { id: item.id, ...item.data() }]))
+      const defaults = defaultJobs.map((job) => savedJobs.get(job.id) || job)
+      const customJobs = [...savedJobs.values()].filter((job) => !defaultJobs.some((defaultJob) => defaultJob.id === job.id))
+      setJobs([...defaults, ...customJobs])
+    })
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.lang = ({ en: 'en', hi: 'hi', ru: 'ru', uk: 'uk' })[lang] || 'en'
+    document.title = t(lang, 'siteTitle')
   }, [lang])
 
   const chooseLang = (value) => {
@@ -42,6 +53,8 @@ export default function App() {
           <div className="language-options">
             <button onClick={() => chooseLang('en')}><b>A</b><span>English</span></button>
             <button onClick={() => chooseLang('hi')}><b>अ</b><span>हिन्दी</span></button>
+            <button onClick={() => chooseLang('ru')}><b>RU</b><span>Русский</span></button>
+            <button onClick={() => chooseLang('uk')}><b>UA</b><span>Українська</span></button>
           </div>
           <button className="language-close" onClick={() => chooseLang('en')}>{t('en', 'continue')} <Icon name="arrow" size={17}/></button>
         </div>

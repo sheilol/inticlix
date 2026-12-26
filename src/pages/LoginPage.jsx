@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { RecaptchaVerifier, signInWithPhoneNumber } from 'firebase/auth'
 import useAuth from '../context/useAuth'
-import { auth } from '../lib/firebase'
+import { auth, functions } from '../lib/firebase'
+import { httpsCallable } from 'firebase/functions'
 import Icon from '../components/Icon'
 import { authErrorMessage, t } from '../lib/i18n'
 
@@ -22,6 +23,10 @@ export default function LoginPage({ lang }) {
   const [phone, setPhone] = useState('')
   const [otp, setOtp] = useState('')
   const [confirmation, setConfirmation] = useState(null)
+  const [emailOtpRequired, setEmailOtpRequired] = useState(false)
+  const [emailOtpSent, setEmailOtpSent] = useState(false)
+  const [emailOtp, setEmailOtp] = useState('')
+  const [otpEmail, setOtpEmail] = useState('')
   const verifierRef = useRef(null)
   const { signInWithGoogle, signInWithFacebook, signInWithEmail, createAccountWithEmail, firebaseConfigured, isAdmin } = useAuth()
   const navigate = useNavigate()
@@ -42,8 +47,25 @@ export default function LoginPage({ lang }) {
     setSubmitting(true)
     const data = new FormData(event.currentTarget)
     try {
-      if (creatingAccount) await createAccountWithEmail(data.get('email'), data.get('password'))
-      else await signInWithEmail(data.get('email'), data.get('password'))
+      const email = String(data.get('email') || '').trim().toLowerCase()
+      const password = String(data.get('password') || '')
+      if (creatingAccount && emailOtpRequired) {
+        if (!emailOtpSent || email !== otpEmail) {
+          const sendCode = httpsCallable(functions, 'sendEmailSignupOtp')
+          await sendCode({ email })
+          setOtpEmail(email)
+          setEmailOtpSent(true)
+          setEmailOtp('')
+          return
+        }
+        const verifyCode = httpsCallable(functions, 'verifyEmailSignupOtp')
+        await verifyCode({ email, code: emailOtp })
+        await createAccountWithEmail(email, password)
+        const complete = httpsCallable(functions, 'completeEmailSignupOtp')
+        await complete()
+        await auth.currentUser?.reload()
+      } else if (creatingAccount) await createAccountWithEmail(email, password)
+      else await signInWithEmail(email, password)
       finishLogin()
     } catch (err) { setError(authErrorMessage(err, lang)) } finally { setSubmitting(false) }
   }
@@ -110,9 +132,11 @@ export default function LoginPage({ lang }) {
         </div>
         <div className="auth-divider"><span>{lang === 'hi' ? 'या ईमेल इस्तेमाल करें' : 'or use email'}</span></div>
         <form onSubmit={handleEmail}>
-          <label>{t(lang, 'emailAddress')}<input name="email" required type="email" autoComplete="email" placeholder="you@example.com" /></label>
+          <label>{t(lang, 'emailAddress')}<input name="email" required type="email" autoComplete="email" placeholder="you@example.com" onChange={(event) => { const email = event.target.value.trim().toLowerCase(); if (emailOtpSent && email !== otpEmail) { setEmailOtpSent(false); setEmailOtp('') } }} /></label>
           <label>{t(lang, 'password')}<input name="password" required type="password" minLength="6" autoComplete={creatingAccount ? 'new-password' : 'current-password'} placeholder={t(lang, 'passwordPlaceholder')} /></label>
-          <button className="primary full" type="submit" disabled={submitting}>{submitting ? t(lang, 'pleaseWait') : creatingAccount ? t(lang, 'createAccount') : t(lang, 'signIn')}<Icon name="arrow" size={18}/></button>
+          {creatingAccount && <label className="optional-checkbox"><input type="checkbox" checked={emailOtpRequired} onChange={(event) => { setEmailOtpRequired(event.target.checked); setError('') }} />{t(lang, 'verifyEmailOptional')}</label>}
+          {creatingAccount && emailOtpRequired && emailOtpSent && <label>{t(lang, 'enterEmailCode')}<input value={emailOtp} onChange={(event) => setEmailOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" maxLength="6" required placeholder="123456" /><small>{t(lang, 'emailCodeSent')}</small></label>}
+          <button className="primary full" type="submit" disabled={submitting}>{submitting ? t(lang, 'pleaseWait') : creatingAccount && emailOtpRequired && !emailOtpSent ? t(lang, 'sendEmailCode') : creatingAccount ? t(lang, 'createAccount') : t(lang, 'signIn')}<Icon name="arrow" size={18}/></button>
         </form>
         <p className="auth-switch">{creatingAccount ? t(lang, 'alreadyAccount') : t(lang, 'newHere')} <button type="button" onClick={() => { setCreatingAccount(!creatingAccount); setError('') }}>{creatingAccount ? t(lang, 'signIn') : t(lang, 'createAccount')}</button></p>
       </>}
