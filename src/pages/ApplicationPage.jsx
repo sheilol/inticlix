@@ -7,6 +7,7 @@ import Icon from '../components/Icon'
 import useAuth from '../context/useAuth'
 import { auth, db, functions, storage } from '../lib/firebase'
 import { t } from '../lib/i18n'
+import { validateWorkVideo } from '../lib/workVideo'
 
 const draftKey = 'nexora-application-draft'
 const maxResumeSize = 10 * 1024 * 1024
@@ -34,10 +35,16 @@ export default function ApplicationPage({ jobs, lang }) {
   })
   const [phone, setPhone] = useState(draft.phone || '')
   const [otp, setOtp] = useState('')
+  const [email, setEmail] = useState(draft.email || '')
+  const [emailCode, setEmailCode] = useState('')
+  const [emailVerified, setEmailVerified] = useState(false)
+  const [emailCodeSent, setEmailCodeSent] = useState(false)
+  const [sendingEmailCode, setSendingEmailCode] = useState(false)
   const [confirmation, setConfirmation] = useState(null)
   const [verifiedUser, setVerifiedUser] = useState(null)
   const verifierRef = useRef(null)
   const [file, setFile] = useState(null)
+  const [workVideoFile, setWorkVideoFile] = useState(null)
   const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [sendingOtp, setSendingOtp] = useState(false)
@@ -51,6 +58,7 @@ export default function ApplicationPage({ jobs, lang }) {
     setError('')
     const data = new FormData(event.currentTarget)
     const application = Object.fromEntries(['name', 'phone', 'role', 'experience', 'location', 'availability', 'introduction', 'email'].map((key) => [key, String(data.get(key) || '').trim()]))
+    if (application.email && (!emailVerified || application.email.toLowerCase() !== email.toLowerCase())) { setError('Verify your email address before continuing.'); return }
     try {
       application.phoneE164 = toE164(application.phone)
     } catch (err) { setError(err.message); return }
@@ -58,6 +66,28 @@ export default function ApplicationPage({ jobs, lang }) {
     setPhone(application.phone)
     sessionStorage.setItem(draftKey, JSON.stringify(application))
     setStep('verify')
+  }
+
+  const sendEmailCode = async () => {
+    setError('')
+    if (!functions || !email.trim()) { setError('Enter a valid email address first.'); return }
+    setSendingEmailCode(true)
+    try {
+      await httpsCallable(functions, 'sendEmailSignupOtp')({ email: email.trim() })
+      setEmailCodeSent(true)
+      setNotice('A verification code was sent to your email.')
+    } catch (err) { setError(err.message || 'Could not send the email verification code.') }
+    finally { setSendingEmailCode(false) }
+  }
+
+  const verifyEmailCode = async () => {
+    setError('')
+    if (!functions || !/^\d{6}$/.test(emailCode)) { setError('Enter the 6-digit email verification code.'); return }
+    try {
+      await httpsCallable(functions, 'verifyEmailSignupOtp')({ email: email.trim(), code: emailCode })
+      setEmailVerified(true)
+      setNotice('Email address verified.')
+    } catch (err) { setError(err.message || 'Email verification failed.') }
   }
 
   const sendOtp = async () => {
@@ -105,10 +135,18 @@ export default function ApplicationPage({ jobs, lang }) {
   const submitApplication = async (event) => {
     event.preventDefault()
     setError('')
+    const manualDetails = Object.fromEntries(['permanentAddress', 'nativeAddress', 'education', 'languagesSpoken', 'previousEmployment'].map((key) => [key, String(new FormData(event.currentTarget).get(key) || '').trim()]))
+    if (!file && !workVideoFile && !Object.values(manualDetails).some(Boolean)) { setError(t(lang, 'cvOrDetailsRequired')); return }
     const worker = verifiedUser || user
     if (!worker?.phoneNumber || worker.phoneNumber !== draft.phoneE164) { setError(t(lang, 'verifyPhoneFirst')); setStep('verify'); return }
     if (!db || !functions) { setError(t(lang, 'firebaseUnavailable')); return }
     let resumePath = ''
+    let workVideoPath = ''
+    if (workVideoFile) {
+      try { await validateWorkVideo(workVideoFile) }
+      catch (err) { setError(err.message.startsWith('workVideo') ? t(lang, err.message) : t(lang, 'workVideoReadError')); return }
+      if (!storage) { setError(t(lang, 'storageSetupError')); return }
+    }
     if (file) {
       if (file.size > maxResumeSize) { setError(t(lang, 'cvSizeError')); return }
       const extension = file.name.split('.').pop()?.toLowerCase()
@@ -122,6 +160,11 @@ export default function ApplicationPage({ jobs, lang }) {
         resumePath = `resumes/${worker.uid}/${crypto.randomUUID()}_${safeName}`
         await uploadBytes(ref(storage, resumePath), file, { contentType: resumeTypes[file.name.split('.').pop().toLowerCase()] })
       }
+      if (workVideoFile) {
+        const safeName = workVideoFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+        workVideoPath = `workVideos/${worker.uid}/${crypto.randomUUID()}_${safeName}`
+        await uploadBytes(ref(storage, workVideoPath), workVideoFile, { contentType: workVideoFile.type })
+      }
       const submit = httpsCallable(functions, 'submitApplication')
       await submit({
         name: draft.name,
@@ -133,6 +176,9 @@ export default function ApplicationPage({ jobs, lang }) {
         availability: draft.availability,
         introduction: draft.introduction,
         email: draft.email,
+        ...manualDetails,
+        workVideoPath,
+        workVideoName: workVideoFile?.name || '',
         resumePath,
         resumeName: file?.name || '',
       })
@@ -164,9 +210,9 @@ export default function ApplicationPage({ jobs, lang }) {
             {step === 'details' && (
               <form className="application-form" onSubmit={saveDetails}>
                 <div className="form-row"><label>{t(lang, 'fullName')} *<input name="name" required autoComplete="name" defaultValue={draft.name || ''} placeholder={lang === 'hi' ? 'अपना नाम लिखें' : 'Your name'} /></label><label>{t(lang, 'phone')} *<input name="phone" required type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={lang === 'hi' ? 'आपका मोबाइल नंबर' : '10-digit mobile number'} /></label></div>
-                <div className="form-row"><label>{t(lang, 'jobWanted')} *<select name="role" required defaultValue={draft.role || searchParams.get('role') || ''}><option value="" disabled>{t(lang, 'chooseJob')}</option>{jobs.map((job) => <option key={job.id} value={job.titleEn}>{lang === 'hi' ? job.titleHi : job.titleEn}</option>)}</select></label><label>{t(lang, 'experience')}<select name="experience" defaultValue={draft.experience || 'No experience yet'}><option value="No experience yet">{t(lang, 'noExperience')}</option><option value="Less than 1 year">{t(lang, 'lessYear')}</option><option value="1–3 years">{t(lang, 'years13')}</option><option value="4–7 years">{t(lang, 'years47')}</option><option value="8+ years">{t(lang, 'years8')}</option></select></label></div>
+                <div className="form-row"><label>{t(lang, 'jobWanted')} *<select name="role" required defaultValue={draft.role || searchParams.get('role') || ''}><option value="" disabled>{t(lang, 'chooseJob')}</option>{jobs.filter((job) => job.active !== false).map((job) => <option key={job.id} value={job.titleEn}>{lang === 'hi' ? job.titleHi : job.titleEn}</option>)}</select></label><label>{t(lang, 'experience')}<select name="experience" defaultValue={draft.experience || 'No experience yet'}><option value="No experience yet">{t(lang, 'noExperience')}</option><option value="Less than 1 year">{t(lang, 'lessYear')}</option><option value="1–3 years">{t(lang, 'years13')}</option><option value="4–7 years">{t(lang, 'years47')}</option><option value="8+ years">{t(lang, 'years8')}</option></select></label></div>
                 <div className="form-row"><label>{t(lang, 'areaCity')} *<input name="location" required autoComplete="address-level2" defaultValue={draft.location || ''} placeholder={lang === 'hi' ? 'जैसे: व्हाइटफ़ील्ड, बेंगलुरु' : 'e.g. Whitefield, Bengaluru'} /></label><label>{t(lang, 'startWhen')}<select name="availability" defaultValue={draft.availability || 'Immediately'}><option value="Immediately">{t(lang, 'immediately')}</option><option value="Within 2 weeks">{t(lang, 'withinTwoWeeks')}</option><option value="Within a month">{t(lang, 'withinMonth')}</option><option value="Need to discuss">{t(lang, 'discuss')}</option></select></label></div>
-                <label>{t(lang, 'emailOptional')}<input name="email" type="email" autoComplete="email" defaultValue={draft.email || ''} placeholder={t(lang, 'emailPlaceholder')} /></label>
+                <div className="email-verification"><label className="email-address-label" htmlFor="application-email">{t(lang, 'emailOptional')}</label><div className="email-verification-row"><input id="application-email" name="email" type="email" autoComplete="email" value={email} onChange={(event) => { setEmail(event.target.value); setEmailVerified(false); setEmailCodeSent(false); setEmailCode('') }} placeholder={t(lang, 'emailPlaceholder')} />{email && (emailVerified ? <span className="email-verified-mark" role="status" aria-label="Email verified">{'\u2713'}</span> : <button className="primary email-verify-button" type="button" disabled={sendingEmailCode} onClick={sendEmailCode}>{sendingEmailCode ? t(lang, 'pleaseWait') : emailCodeSent ? 'Resend code' : 'Verify email'}</button>)}</div>{emailCodeSent && !emailVerified && <div className="email-code-row"><input aria-label="Email verification code" inputMode="numeric" maxLength="6" value={emailCode} onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6-digit code" /><button className="secondary" type="button" onClick={verifyEmailCode}>Confirm email</button></div>}</div>
                 <label>{t(lang, 'skillsOptional')}<textarea name="introduction" rows="3" defaultValue={draft.introduction || ''} placeholder={t(lang, 'skillsPlaceholder')}></textarea></label>
                 <p className="form-note">{t(lang, 'phoneOtpBeforeSubmit')}</p>
                 <button className="primary full" type="submit">{t(lang, 'continueVerify')}<Icon name="arrow" size={18}/></button>
@@ -191,6 +237,15 @@ export default function ApplicationPage({ jobs, lang }) {
                 <p className="form-note">{t(lang, 'phoneVerified')}: <b>{(verifiedUser || user)?.phoneNumber}</b></p>
                 <label className="resume-upload">{t(lang, 'chooseCv')} ({t(lang, 'optional')})<input type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => setFile(event.target.files?.[0] || null)} /><small>{t(lang, 'pdfWordLimit')}</small></label>
                 {file && <p className="file-picked">{t(lang, 'selected')} {file.name}</p>}
+                <label className="resume-upload">{t(lang, 'workVideo')} ({t(lang, 'optional')})<input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" onChange={(event) => setWorkVideoFile(event.target.files?.[0] || null)} /><small>{t(lang, 'workVideoLimit')}</small></label>
+                {workVideoFile && <p className="file-picked">{t(lang, 'selected')} {workVideoFile.name}</p>}
+                <div className="application-divider"><span>{t(lang, 'or')}</span></div>
+                <p className="form-note">{t(lang, 'manualDetailsHint')}</p>
+                <label>{t(lang, 'permanentAddress')}<textarea name="permanentAddress" rows="2" defaultValue={draft.permanentAddress || ''} /></label>
+                <label>{t(lang, 'nativeAddress')}<textarea name="nativeAddress" rows="2" defaultValue={draft.nativeAddress || ''} /></label>
+                <label>{t(lang, 'education')}<textarea name="education" rows="2" defaultValue={draft.education || ''} /></label>
+                <label>{t(lang, 'languagesSpoken')}<input name="languagesSpoken" defaultValue={draft.languagesSpoken || ''} /></label>
+                <label>{t(lang, 'previousEmployment')}<textarea name="previousEmployment" rows="3" defaultValue={draft.previousEmployment || ''} /></label>
                 <button className="primary full" type="submit" disabled={submitting}>{submitting ? t(lang, 'pleaseWait') : t(lang, 'submitApplication')}<Icon name="arrow" size={18}/></button>
               </form>
             )}
