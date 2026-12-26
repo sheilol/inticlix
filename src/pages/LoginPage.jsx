@@ -28,12 +28,13 @@ export default function LoginPage({ lang }) {
   const [emailOtp, setEmailOtp] = useState('')
   const [otpEmail, setOtpEmail] = useState('')
   const verifierRef = useRef(null)
-  const { signInWithGoogle, signInWithFacebook, signInWithEmail, createAccountWithEmail, firebaseConfigured, isAdmin } = useAuth()
+  const { signInWithGoogle, signInWithFacebook, signInWithEmail, createAccountWithEmail, firebaseConfigured, isAdmin, user } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const finishLogin = () => navigate(location.state?.from || (isAdmin ? '/admin/applications' : '/dashboard'), { replace: true })
 
   useEffect(() => () => verifierRef.current?.clear(), [])
+  useEffect(() => { if (user) finishLogin() }, [user, isAdmin])
 
   const handleProvider = async (provider) => {
     setError('')

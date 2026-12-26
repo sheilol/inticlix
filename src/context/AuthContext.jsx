@@ -6,6 +6,7 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth'
 import { auth, firebaseConfigured } from '../lib/firebase'
@@ -25,12 +26,22 @@ export function AuthProvider({ children }) {
 
   const signInWithGoogle = async () => {
     if (!auth) throw new Error('Firebase is not configured')
-    return signInWithPopup(auth, new GoogleAuthProvider())
+    const provider = new GoogleAuthProvider()
+    try { return await signInWithPopup(auth, provider) }
+    catch (error) {
+      if (error.code !== 'auth/popup-blocked') throw error
+      return signInWithRedirect(auth, provider)
+    }
   }
 
   const signInWithFacebook = async () => {
     if (!auth) throw new Error('Firebase is not configured')
-    return signInWithPopup(auth, new FacebookAuthProvider())
+    const provider = new FacebookAuthProvider()
+    try { return await signInWithPopup(auth, provider) }
+    catch (error) {
+      if (error.code !== 'auth/popup-blocked') throw error
+      return signInWithRedirect(auth, provider)
+    }
   }
 
   const signInWithEmail = (email, password) => {
